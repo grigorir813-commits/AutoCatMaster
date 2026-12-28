@@ -1,13 +1,80 @@
 package com.autocat.master
+
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.view.ViewGroup
 import android.widget.*
+
 class MainActivity : Activity() {
- override fun onCreate(b: Bundle?) { super.onCreate(b); val p=getSharedPreferences("cfg",MODE_PRIVATE); val box=LinearLayout(this).apply { orientation=1; setPadding(48,48,48,48) }
- fun label(s:String)=TextView(this).apply { text=s; textSize=16f; box.addView(this) }
- fun button(s:String,f:()->Unit){box.addView(Button(this).apply{text=s;setOnClickListener{f()}})}
- fun toggle(k:String,s:String){box.addView(Switch(this).apply{text=s;isChecked=p.getBoolean(k,false);setOnCheckedChangeListener{_,v->p.edit().putBoolean(k,v).apply()}})}
- label("AUTO CAT MASTER").textSize=26f; button("Aktifkan Aksesibilitas"){startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))}; button("Tampilkan tombol mengambang"){BotService.instance?.showButton() ?: Toast.makeText(this,"Aktifkan layanan dahulu",0).show()}; button("STOP AUTO"){BotService.instance?.stop("Dihentikan")}; toggle("buy","AUTO BUY");toggle("merge","AUTO MERGE");toggle("money","AUTO MONEY");toggle("upgrade","AUTO UPGRADE");setContentView(ScrollView(this).apply{addView(box)}) }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences("cfg", MODE_PRIVATE)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 24, 24, 24)
+        }
+        fun label(value: String, size: Float = 16f): TextView =
+            TextView(this).apply { text = value; textSize = size; setPadding(0, 10, 0, 8); content.addView(this) }
+        fun button(value: String, action: () -> Unit) {
+            content.addView(Button(this).apply {
+                text = value
+                setOnClickListener { action() }
+            }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        fun toggle(key: String, title: String) {
+            content.addView(Switch(this).apply {
+                text = title
+                isChecked = prefs.getBoolean(key, false)
+                setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean(key, checked).apply() }
+            })
+        }
+        fun slider(key: String, title: String, min: Int, max: Int, default: Int, unit: String) {
+            val value = label("$title: ${prefs.getInt(key, default)} $unit")
+            content.addView(SeekBar(this).apply {
+                this.max = max - min
+                progress = (prefs.getInt(key, default) - min).coerceIn(0, max - min)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        val actual = progress + min
+                        value.text = "$title: $actual $unit"
+                        prefs.edit().putInt(key, actual).apply()
+                        if (key == "size") BotService.instance?.resizeButton()
+                    }
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                })
+            })
+        }
+
+        label("AUTO CAT MASTER", 26f)
+        label("Aktifkan layanan aksesibilitas, buka game, lalu gunakan tombol FASKY-style mengambang ▶.")
+        button("1. AKTIFKAN AKSESIBILITAS") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        button("2. TAMPILKAN TOMBOL MENGAMBANG") {
+            val service = BotService.instance
+            if (service == null) Toast.makeText(this, "Aktifkan layanan aksesibilitas dahulu", Toast.LENGTH_LONG).show()
+            else { service.showButton(); Toast.makeText(this, "Tombol mengambang siap", Toast.LENGTH_SHORT).show() }
+        }
+        button("STOP AUTO") { BotService.instance?.stop("Dihentikan dari aplikasi") }
+
+        label("FITUR OTOMATIS", 18f)
+        toggle("buy", "AUTO BUY — beli jika koin mencukupi")
+        toggle("merge", "AUTO MERGE — gabungkan kucing level sama")
+        toggle("money", "AUTO MONEY — klik titik uang pilihan")
+        toggle("upgrade", "AUTO UPGRADE — ketuk pasangan untuk upgrade")
+
+        label("PENGATURAN", 18f)
+        slider("click", "Interval klik uang", 100, 3000, 500, "ms")
+        slider("scan", "Interval pemindaian OCR", 500, 5000, 1000, "ms")
+        slider("size", "Ukuran tombol mengambang", 40, 110, 60, "dp")
+        button("PILIH ULANG TITIK AUTO MONEY") {
+            BotService.instance?.chooseMoneyPoint()
+                ?: Toast.makeText(this, "Aktifkan layanan dahulu", Toast.LENGTH_SHORT).show()
+        }
+        label("Cara pakai: aktifkan layanan → tampilkan tombol → buka game → tekan ▶. Tahan tombol ▶ sekitar 0,7 detik untuk memilih titik uang. Tekan ■ untuk berhenti.")
+        setContentView(ScrollView(this).apply { addView(content) })
+    }
 }
