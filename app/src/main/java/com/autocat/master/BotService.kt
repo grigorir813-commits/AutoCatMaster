@@ -272,23 +272,22 @@ class BotService : AccessibilityService() {
                 box.centerY().toFloat() in (height * y0)..(height * y1)
         }
 
-        // Tombol beli/free berada di area bawah-tengah. Gunakan bounding box OCR,
-        // bukan titik tetap, agar cocok untuk beberapa rasio layar.
+        // Saldo koin kucing berada di kiri atas. Tolak teks uang tunai (Rp),
+        // angka yang ambigu, dan tombol gratis/iklan: tidak boleh membeli tanpa saldo valid.
+        val balanceLine = lines.firstOrNull { line ->
+            inRegion(line, 0.02f, 0.40f, 0.075f, 0.145f) &&
+                !line.text.contains("rp", true) &&
+                Regex("""\d+(?:[.,]\d+)?\s*(?:k|m|b|t|aa|ab|ac|ad)?""", RegexOption.IGNORE_CASE).containsMatchIn(line.text)
+        } ?: return false
+        val balance = parseNumber(balanceLine.text) ?: return false
+
         val purchaseLine = lines.firstOrNull { line ->
             inRegion(line, 0.28f, 0.75f, 0.86f, 0.995f) &&
-                (line.text.contains("free", true) || line.text.contains("gratis", true) ||
-                    parseNumber(line.text) != null)
+                !line.text.contains("free", true) && !line.text.contains("gratis", true) &&
+                !line.text.contains("ad", true) && parseNumber(line.text) != null
         } ?: return false
-
-        val isFreeRewardButton = purchaseLine.text.contains("free", true) ||
-            purchaseLine.text.contains("gratis", true)
-        if (!isFreeRewardButton) {
-            // Koin kucing adalah angka di panel kiri atas; abaikan saldo uang Rp.
-            val catCoins = lines.firstOrNull { inRegion(it, 0.02f, 0.42f, 0.075f, 0.145f) }
-                ?.let { parseNumber(it.text) } ?: return false
-            val price = parseNumber(purchaseLine.text) ?: return false
-            if (price <= 0.0 || catCoins < price) return false
-        }
+        val price = parseNumber(purchaseLine.text) ?: return false
+        if (price <= 0.0 || balance < price) return false
 
         val box = purchaseLine.boundingBox ?: return false
         tap(box.centerX().toFloat(), box.centerY().toFloat())
@@ -296,28 +295,30 @@ class BotService : AccessibilityService() {
     }
 
     private fun isDeadCat(bitmap: Bitmap, centerX: Float, levelY: Float): Boolean {
-        // Kucing mati pada game ini memiliki gumpalan asap abu-abu kebiruan
-        // di atas sisi kiri kepala. Area diperiksa relatif terhadap ukuran layar.
-        val left = (centerX - bitmap.width * 0.055f).toInt().coerceIn(0, bitmap.width - 1)
-        val right = (centerX + bitmap.width * 0.005f).toInt().coerceIn(left + 1, bitmap.width)
-        val top = (levelY - bitmap.height * 0.10f).toInt().coerceIn(0, bitmap.height - 1)
+        // Area asap berada di bagian atas kepala kucing, di atas label level.
+        // Periksa area lebih lebar dan gunakan ambang konservatif agar slot berasap
+        // tidak pernah dipilih untuk upgrade/merge.
+        val left = (centerX - bitmap.width * 0.070f).toInt().coerceIn(0, bitmap.width - 1)
+        val right = (centerX + bitmap.width * 0.025f).toInt().coerceIn(left + 1, bitmap.width)
+        val top = (levelY - bitmap.height * 0.125f).toInt().coerceIn(0, bitmap.height - 1)
         val bottom = (levelY - bitmap.height * 0.045f).toInt().coerceIn(top + 1, bitmap.height)
         val pixels = IntArray((right - left) * (bottom - top))
         bitmap.getPixels(pixels, 0, right - left, left, top, right - left, bottom - top)
         var smokePixels = 0
+        var grayBluePixels = 0
         for (pixel in pixels) {
             val r = Color.red(pixel)
             val g = Color.green(pixel)
             val b = Color.blue(pixel)
             val max = maxOf(r, g, b)
             val min = minOf(r, g, b)
-            // Asap abu-abu/biru: tidak terlalu gelap/terang, warna relatif netral.
-            if (r in 66..189 && g in 76..204 && b in 76..209 &&
-                max - min < 70 && b >= r - 2 && g >= r - 8) {
-                smokePixels++
-            }
+            val brightness = (r + g + b) / 3
+            val spread = max - min
+            if (brightness in 72..205 && spread <= 48) smokePixels++
+            if (brightness in 65..195 && b >= r - 4 && g >= r - 12 && spread <= 68) grayBluePixels++
         }
-        return smokePixels.toFloat() / pixels.size.coerceAtLeast(1) >= 0.20f
+        val total = pixels.size.coerceAtLeast(1).toFloat()
+        return smokePixels / total >= 0.13f || grayBluePixels / total >= 0.20f
     }
 
     private fun mergeCats(lines: List<Text.Line>, width: Int, height: Int, bitmap: Bitmap, allowUpgrade: Boolean, allowMerge: Boolean): String? {
