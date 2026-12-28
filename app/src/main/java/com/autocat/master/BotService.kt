@@ -180,7 +180,7 @@ class BotService : AccessibilityService() {
                 try {
                     recognizer.process(InputImage.fromBitmap(bitmap, 0))
                         .addOnSuccessListener { text ->
-                            if (running && id == generation && inTargetGame()) analyze(text, bitmap.width, bitmap.height)
+                            if (running && id == generation && inTargetGame()) analyze(text, bitmap.width, bitmap.height, bitmap)
                         }
                         .addOnFailureListener { safeUntil = 0L }
                         .addOnCompleteListener {
@@ -210,7 +210,7 @@ class BotService : AccessibilityService() {
         return match.groupValues[1].replace(',', '.').toDoubleOrNull()?.times(Math.pow(1000.0, suffix.toDouble()))
     }
 
-    private fun analyze(result: Text, width: Int, height: Int) {
+    private fun analyze(result: Text, width: Int, height: Int, bitmap: Bitmap) {
         if (!running || !inTargetGame() || SystemClock.uptimeMillis() < busyUntil) return
         val lines = result.textBlocks.flatMap { it.lines }.filter { it.boundingBox != null }
         // Safety gate: hanya beraksi pada layar utama game yang menampilkan label Koleksi di bawah.
@@ -219,7 +219,7 @@ class BotService : AccessibilityService() {
         }
         if (!isHome) { safeUntil = 0L; lastUpgradeLevel = null; return }
         safeUntil = SystemClock.uptimeMillis() + number("scan", 1000).coerceIn(500, 5000) + 1000L
-        if ((enabled("merge") || enabled("upgrade")) && mergeCats(lines, width, height)) return
+        if ((enabled("merge") || enabled("upgrade")) && mergeCats(lines, width, height, bitmap)) return
         if (enabled("buy")) buyCat(lines, width, height)
     }
 
@@ -238,7 +238,32 @@ class BotService : AccessibilityService() {
         if (price > 0.0 && coins >= price) tap(width * 0.5f, height * 0.955f)
     }
 
-    private fun mergeCats(lines: List<Text.Line>, width: Int, height: Int): Boolean {
+    private fun isDeadCat(bitmap: Bitmap, centerX: Float, levelY: Float): Boolean {
+        // Kucing mati pada game ini memiliki gumpalan asap abu-abu kebiruan
+        // di atas sisi kiri kepala. Area diperiksa relatif terhadap ukuran layar.
+        val left = (centerX - bitmap.width * 0.055f).toInt().coerceIn(0, bitmap.width - 1)
+        val right = (centerX + bitmap.width * 0.005f).toInt().coerceIn(left + 1, bitmap.width)
+        val top = (levelY - bitmap.height * 0.10f).toInt().coerceIn(0, bitmap.height - 1)
+        val bottom = (levelY - bitmap.height * 0.045f).toInt().coerceIn(top + 1, bitmap.height)
+        val pixels = IntArray((right - left) * (bottom - top))
+        bitmap.getPixels(pixels, 0, right - left, left, top, right - left, bottom - top)
+        var smokePixels = 0
+        for (pixel in pixels) {
+            val r = Color.red(pixel)
+            val g = Color.green(pixel)
+            val b = Color.blue(pixel)
+            val max = maxOf(r, g, b)
+            val min = minOf(r, g, b)
+            // Asap abu-abu/biru: tidak terlalu gelap/terang, warna relatif netral.
+            if (r in 66..189 && g in 76..204 && b in 76..209 &&
+                max - min < 70 && b >= r - 2 && g >= r - 8) {
+                smokePixels++
+            }
+        }
+        return smokePixels.toFloat() / pixels.size.coerceAtLeast(1) >= 0.20f
+    }
+
+    private fun mergeCats(lines: List<Text.Line>, width: Int, height: Int, bitmap: Bitmap): Boolean {
         // Kisi 4x4 dinormalisasi dari desain game yang menjadi target proyek ini.
         val columns = listOf(0.288f, 0.455f, 0.622f, 0.789f)
         val rows = listOf(0.321f, 0.462f, 0.602f, 0.738f)
@@ -250,7 +275,7 @@ class BotService : AccessibilityService() {
                     abs(box.centerY() - height * y) < height * 0.025f &&
                     element.text.toIntOrNull() != null
             }?.text?.toIntOrNull()
-            level?.let { Triple(it, width * x, height * (y - 0.058f)) }
+            level?.let { if (isDeadCat(bitmap, width * x, height * y)) null else Triple(it, width * x, height * (y - 0.058f)) }
         } }
         val pair = cats.groupBy { it.first }.filterValues { it.size >= 2 }
             .maxByOrNull { it.key }?.value ?: run { lastUpgradeLevel = null; return false }
