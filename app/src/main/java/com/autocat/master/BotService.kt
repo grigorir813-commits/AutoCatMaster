@@ -219,7 +219,24 @@ class BotService : AccessibilityService() {
     private fun analyze(result: Text, width: Int, height: Int, bitmap: Bitmap) {
         if (!running || !inTargetGame() || SystemClock.uptimeMillis() < busyUntil) return
         val lines = result.textBlocks.flatMap { it.lines }.filter { it.boundingBox != null }
-        // Safety gate: hanya beraksi pada layar utama game yang menampilkan label Koleksi di bawah.
+
+        // Tutup hanya popup hadiah kucing yang dikenali lengkap, bukan popup lain.
+        val rewardPopup = lines.any { it.text.contains("selamat", true) } &&
+            lines.any { it.text.contains("mendapatkan kucing", true) }
+        if (rewardPopup) {
+            val okay = lines.firstOrNull {
+                it.text.trim().replace("0", "O").equals("OKE", true) ||
+                    it.text.trim().equals("OK", true)
+            }
+            val box = okay?.boundingBox
+            if (box != null && box.centerX() in (width * 0.30f)..(width * 0.70f) &&
+                box.centerY() in (height * 0.55f)..(height * 0.78f)) {
+                tap(box.centerX().toFloat(), box.centerY().toFloat())
+                return
+            }
+        }
+
+        // Safety gate: selain home atau popup hadiah yang dikenal, jangan sentuh layar.
         val isHome = lines.any {
             it.text.contains("koleksi", true) && it.boundingBox!!.centerY() > height * 0.82
         }
@@ -230,18 +247,32 @@ class BotService : AccessibilityService() {
     }
 
     private fun buyCat(lines: List<Text.Line>, width: Int, height: Int) {
-        fun inside(line: Text.Line, x0: Double, x1: Double, y0: Double, y1: Double): Boolean {
+        fun inRegion(line: Text.Line, x0: Float, x1: Float, y0: Float, y1: Float): Boolean {
             val box = line.boundingBox ?: return false
-            return box.centerX() > width * x0 && box.centerX() < width * x1 &&
-                box.centerY() > height * y0 && box.centerY() < height * y1
+            return box.centerX() in (width * x0)..(width * x1) &&
+                box.centerY() in (height * y0)..(height * y1)
         }
-        val lower = lines.filter { inside(it, 0.25, 0.75, 0.84, 0.995) }
-        // Jangan pernah menekan pembelian yang mensyaratkan iklan/gratis.
-        if (lower.any { Regex("gratis|free|iklan|ad\\b", RegexOption.IGNORE_CASE).containsMatchIn(it.text) }) return
-        val coins = lines.firstOrNull { inside(it, 0.04, 0.45, 0.04, 0.20) }?.let { parseNumber(it.text) } ?: return
-        val priceLine = lower.firstOrNull { inside(it, 0.48, 0.76, 0.86, 0.995) } ?: return
-        val price = parseNumber(priceLine.text) ?: return
-        if (price > 0.0 && coins >= price) tap(width * 0.5f, height * 0.955f)
+
+        // Tombol beli/free berada di area bawah-tengah. Gunakan bounding box OCR,
+        // bukan titik tetap, agar cocok untuk beberapa rasio layar.
+        val purchaseLine = lines.firstOrNull { line ->
+            inRegion(line, 0.28f, 0.75f, 0.86f, 0.995f) &&
+                (line.text.contains("free", true) || line.text.contains("gratis", true) ||
+                    parseNumber(line.text) != null)
+        } ?: return
+
+        val isFreeRewardButton = purchaseLine.text.contains("free", true) ||
+            purchaseLine.text.contains("gratis", true)
+        if (!isFreeRewardButton) {
+            // Koin kucing adalah angka di panel kiri atas; abaikan saldo uang Rp.
+            val catCoins = lines.firstOrNull { inRegion(it, 0.02f, 0.42f, 0.075f, 0.145f) }
+                ?.let { parseNumber(it.text) } ?: return
+            val price = parseNumber(purchaseLine.text) ?: return
+            if (price <= 0.0 || catCoins < price) return
+        }
+
+        val box = purchaseLine.boundingBox ?: return
+        tap(box.centerX().toFloat(), box.centerY().toFloat())
     }
 
     private fun isDeadCat(bitmap: Bitmap, centerX: Float, levelY: Float): Boolean {
