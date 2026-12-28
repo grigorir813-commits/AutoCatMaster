@@ -70,30 +70,36 @@ class BotService : AccessibilityService() {
             setTextColor(Color.WHITE); setBackgroundColor(0xDD6A1B9A.toInt())
             contentDescription = "Tombol mulai atau berhenti AutoCatMaster"
         }
-        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var dragged = false; var downAt = 0L
-        view.setOnTouchListener { _, event ->
-            when (event.action) {
+        view.setOnClickListener {
+            if (running) stop("Dihentikan")
+            else start()
+        }
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
+        var dragged = false
+        view.setOnTouchListener { touchedView, event ->
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX; downY = event.rawY; startX = layout.x; startY = layout.y
-                    dragged = false; downAt = event.eventTime; true
+                    downX = event.rawX; downY = event.rawY
+                    startX = layout.x; startY = layout.y
+                    dragged = false
+                    true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (dragged || abs(event.rawX - downX) + abs(event.rawY - downY) > dp(8)) {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (dragged || abs(dx) + abs(dy) > dp(10)) {
                         dragged = true
-                        layout.x = startX + (event.rawX - downX).toInt()
-                        layout.y = startY + (event.rawY - downY).toInt()
+                        layout.x = startX + dx.toInt()
+                        layout.y = startY + dy.toInt()
                         runCatching { windowManager.updateViewLayout(view, layout) }
                     }
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (event.action == MotionEvent.ACTION_UP && !dragged) {
-                        if (running) stop("Dihentikan")
-                        else if (event.eventTime - downAt >= 700L) pickMoneyPoint()
-                        else start()
-                    }
+                MotionEvent.ACTION_UP -> {
+                    if (!dragged) touchedView.performClick()
                     true
                 }
+                MotionEvent.ACTION_CANCEL -> true
                 else -> true
             }
         }
