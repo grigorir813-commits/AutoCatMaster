@@ -110,6 +110,8 @@ class BotService : AccessibilityService() {
         }
     }
 
+    fun chooseMoneyPoint() = pickMoneyPoint()
+
     private fun pickMoneyPoint() {
         if (picker != null) return
         val overlay = View(this).apply { setBackgroundColor(0x2200FF00) }
