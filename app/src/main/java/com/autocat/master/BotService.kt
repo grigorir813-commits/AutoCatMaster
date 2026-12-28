@@ -1,44 +1,286 @@
 package com.autocat.master
+
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.graphics.Color
-import android.graphics.Path
-import android.graphics.PixelFormat
-import android.os.SystemClock
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.WindowManager
+import android.graphics.*
+import android.os.*
+import android.view.*
 import android.view.accessibility.AccessibilityEvent
 import android.widget.TextView
+import android.widget.Toast
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlin.math.abs
 
 class BotService : AccessibilityService() {
- companion object { var instance: BotService? = null }
- private var floating: TextView? = null
- private var running = false
- private var targetPackage: String? = null
- override fun onServiceConnected() { instance = this }
- override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
- override fun onInterrupt() { stop("Terputus") }
- override fun onDestroy() { stop("Layanan berhenti"); floating?.let { getSystemService(WindowManager::class.java).removeView(it) }; instance=null; super.onDestroy() }
- fun showButton() {
-  if (floating != null) return
-  val wm=getSystemService(WindowManager::class.java)
-  val size=(60*resources.displayMetrics.density).toInt()
-  val lp=WindowManager.LayoutParams(size,size,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.START; x=20; y=300 }
-  val v=TextView(this).apply { text="▶"; textSize=24f; gravity=Gravity.CENTER; setTextColor(Color.WHITE); setBackgroundColor(0xDD6A1B9A.toInt()) }
-  v.setOnTouchListener { _,e -> if(e.action==MotionEvent.ACTION_UP) { if(running) stop("STOP") else startAuto(); true } else true }
-  wm.addView(v,lp); floating=v
- }
- private fun startAuto() {
-  targetPackage=rootInActiveWindow?.packageName?.toString()
-  if(targetPackage==null || targetPackage==packageName) return
-  running=true; floating?.text="■"
- }
- fun stop(reason:String) { running=false; floating?.text="▶" }
- private fun tap(x:Float,y:Float) {
-  if(!running || rootInActiveWindow?.packageName?.toString()!=targetPackage) return
-  val path=Path().apply { moveTo(x,y) }
-  val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,50)).build()
-  dispatchGesture(gesture,null,null)
- }
+    companion object { @Volatile var instance: BotService? = null }
+    private val handler = Handler(Looper.getMainLooper())
+    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    private val prefs by lazy { getSharedPreferences("cfg", MODE_PRIVATE) }
+    private val windowManager by lazy { getSystemService(WindowManager::class.java) }
+    private var button: TextView? = null
+    private var picker: View? = null
+    private var targetPackage: String? = null
+    private var generation = 0
+    private var running = false
+    private var safeUntil = 0L
+    private var busyUntil = 0L
+    private var lastUpgradeLevel: Int? = null
+    private var screenshotInFlight = false
+
+    override fun onServiceConnected() { instance = this }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (running && event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.packageName?.toString() != targetPackage) {
+            safeUntil = 0L
+        }
+    }
+    override fun onInterrupt() { stop("Layanan aksesibilitas terputus") }
+
+    override fun onDestroy() {
+        stop("Layanan berhenti")
+        button?.let { runCatching { windowManager.removeView(it) } }
+        picker?.let { runCatching { windowManager.removeView(it) } }
+        button = null; picker = null; instance = null
+        runCatching { recognizer.close() }
+        super.onDestroy()
+    }
+
+    private fun enabled(key: String) = prefs.getBoolean(key, false)
+    private fun number(key: String, fallback: Int) = prefs.getInt(key, fallback)
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun inTargetGame(): Boolean =
+        targetPackage != null && rootInActiveWindow?.packageName?.toString() == targetPackage
+
+    private fun overlayParams(width: Int, height: Int) = WindowManager.LayoutParams(
+        width, height, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        PixelFormat.TRANSLUCENT
+    ).apply { gravity = Gravity.TOP or Gravity.START }
+
+    fun showButton() {
+        if (button != null) return
+        val size = dp(number("size", 60))
+        val layout = overlayParams(size, size).apply { x = dp(12); y = resources.displayMetrics.heightPixels / 2 }
+        val view = TextView(this).apply {
+            text = "▶"; textSize = 22f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); setBackgroundColor(0xDD6A1B9A.toInt())
+            contentDescription = "Tombol mulai atau berhenti AutoCatMaster"
+        }
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var dragged = false; var downAt = 0L
+        view.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX; downY = event.rawY; startX = layout.x; startY = layout.y
+                    dragged = false; downAt = event.eventTime; true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (dragged || abs(event.rawX - downX) + abs(event.rawY - downY) > dp(8)) {
+                        dragged = true
+                        layout.x = startX + (event.rawX - downX).toInt()
+                        layout.y = startY + (event.rawY - downY).toInt()
+                        runCatching { windowManager.updateViewLayout(view, layout) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (event.action == MotionEvent.ACTION_UP && !dragged) {
+                        if (running) stop("Dihentikan")
+                        else if (event.eventTime - downAt >= 700L) pickMoneyPoint()
+                        else start()
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+        runCatching { windowManager.addView(view, layout); button = view }
+            .onFailure { toast("Tombol mengambang gagal ditampilkan: ${it.message}") }
+    }
+
+    fun resizeButton() {
+        button?.let { view ->
+            val layout = view.layoutParams as WindowManager.LayoutParams
+            val size = dp(number("size", 60))
+            layout.width = size; layout.height = size
+            runCatching { windowManager.updateViewLayout(view, layout) }
+        }
+    }
+
+    private fun pickMoneyPoint() {
+        if (picker != null) return
+        val overlay = View(this).apply { setBackgroundColor(0x2200FF00) }
+        overlay.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_UP) {
+                prefs.edit().putInt("px", event.rawX.toInt()).putInt("py", event.rawY.toInt()).apply()
+                runCatching { windowManager.removeView(overlay) }
+                picker = null
+                toast("Posisi tombol uang disimpan")
+            }
+            true
+        }
+        picker = overlay
+        runCatching { windowManager.addView(overlay, overlayParams(-1, -1)); toast("Ketuk lokasi uang/koin pada game") }
+            .onFailure { picker = null; toast("Tidak bisa memilih titik: ${it.message}") }
+    }
+
+    private fun start() {
+        val activePackage = rootInActiveWindow?.packageName?.toString()
+        if (activePackage.isNullOrBlank() || activePackage == packageName) {
+            toast("Buka game terlebih dahulu, lalu tekan ▶"); return
+        }
+        if (!enabled("buy") && !enabled("merge") && !enabled("upgrade") && !enabled("money")) {
+            toast("Aktifkan minimal satu fitur otomatis"); return
+        }
+        targetPackage = activePackage
+        running = true; generation++; safeUntil = 0L; busyUntil = 0L; lastUpgradeLevel = null
+        button?.text = "■"
+        val id = generation
+        toast("AUTO AKTIF")
+        scanLoop(id); moneyLoop(id)
+    }
+
+    fun stop(reason: String = "STOP") {
+        if (!running) { button?.text = "▶"; return }
+        running = false; generation++; safeUntil = 0L; screenshotInFlight = false
+        handler.removeCallbacksAndMessages(null)
+        button?.text = "▶"; toast(reason)
+    }
+
+    private fun moneyLoop(id: Int) {
+        if (!running || id != generation) return
+        val now = SystemClock.uptimeMillis()
+        if (enabled("money") && prefs.contains("px") && inTargetGame() && now < safeUntil && now >= busyUntil) {
+            tap(prefs.getInt("px", 0).toFloat(), prefs.getInt("py", 0).toFloat())
+        }
+        handler.postDelayed({ moneyLoop(id) }, number("click", 500).coerceIn(100, 5000).toLong())
+    }
+
+    private fun scanLoop(id: Int) {
+        if (!running || id != generation) return
+        val delay = number("scan", 1000).coerceIn(500, 5000).toLong()
+        if (!inTargetGame()) { safeUntil = 0L; handler.postDelayed({ scanLoop(id) }, delay); return }
+        if (screenshotInFlight) { handler.postDelayed({ scanLoop(id) }, delay); return }
+        screenshotInFlight = true
+        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(result: ScreenshotResult) {
+                val hardware = result.hardwareBuffer
+                val bitmap = try {
+                    Bitmap.wrapHardwareBuffer(hardware, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                } catch (_: Exception) { null } finally { hardware.close() }
+                if (bitmap == null) {
+                    screenshotInFlight = false; safeUntil = 0L
+                    scheduleNextScan(id, delay); return
+                }
+                try {
+                    recognizer.process(InputImage.fromBitmap(bitmap, 0))
+                        .addOnSuccessListener { text ->
+                            if (running && id == generation && inTargetGame()) analyze(text, bitmap.width, bitmap.height)
+                        }
+                        .addOnFailureListener { safeUntil = 0L }
+                        .addOnCompleteListener {
+                            bitmap.recycle(); screenshotInFlight = false
+                            scheduleNextScan(id, delay)
+                        }
+                } catch (_: Exception) {
+                    bitmap.recycle(); screenshotInFlight = false; safeUntil = 0L
+                    scheduleNextScan(id, delay)
+                }
+            }
+            override fun onFailure(errorCode: Int) {
+                screenshotInFlight = false; safeUntil = 0L
+                scheduleNextScan(id, delay)
+            }
+        })
+    }
+
+    private fun scheduleNextScan(id: Int, delay: Long) {
+        if (running && id == generation) handler.postDelayed({ scanLoop(id) }, delay)
+    }
+
+    private fun parseNumber(raw: String): Double? {
+        val match = Regex("""(\d+(?:[.,]\d+)?)\s*([a-z]{0,2})""", RegexOption.IGNORE_CASE).find(raw) ?: return null
+        val suffix = listOf("", "k", "m", "b", "t", "aa", "ab", "ac", "ad").indexOf(match.groupValues[2].lowercase())
+        if (suffix < 0) return null
+        return match.groupValues[1].replace(',', '.').toDoubleOrNull()?.times(Math.pow(1000.0, suffix.toDouble()))
+    }
+
+    private fun analyze(result: Text, width: Int, height: Int) {
+        if (!running || !inTargetGame() || SystemClock.uptimeMillis() < busyUntil) return
+        val lines = result.textBlocks.flatMap { it.lines }.filter { it.boundingBox != null }
+        // Safety gate: hanya beraksi pada layar utama game yang menampilkan label Koleksi di bawah.
+        val isHome = lines.any {
+            it.text.contains("koleksi", true) && it.boundingBox!!.centerY() > height * 0.82
+        }
+        if (!isHome) { safeUntil = 0L; lastUpgradeLevel = null; return }
+        safeUntil = SystemClock.uptimeMillis() + number("scan", 1000).coerceIn(500, 5000) + 1000L
+        if ((enabled("merge") || enabled("upgrade")) && mergeCats(lines, width, height)) return
+        if (enabled("buy")) buyCat(lines, width, height)
+    }
+
+    private fun buyCat(lines: List<Text.Line>, width: Int, height: Int) {
+        fun inside(line: Text.Line, x0: Double, x1: Double, y0: Double, y1: Double): Boolean {
+            val box = line.boundingBox ?: return false
+            return box.centerX() > width * x0 && box.centerX() < width * x1 &&
+                box.centerY() > height * y0 && box.centerY() < height * y1
+        }
+        val lower = lines.filter { inside(it, 0.25, 0.75, 0.84, 0.995) }
+        // Jangan pernah menekan pembelian yang mensyaratkan iklan/gratis.
+        if (lower.any { Regex("gratis|free|iklan|ad\\b", RegexOption.IGNORE_CASE).containsMatchIn(it.text) }) return
+        val coins = lines.firstOrNull { inside(it, 0.04, 0.45, 0.04, 0.20) }?.let { parseNumber(it.text) } ?: return
+        val priceLine = lower.firstOrNull { inside(it, 0.48, 0.76, 0.86, 0.995) } ?: return
+        val price = parseNumber(priceLine.text) ?: return
+        if (price > 0.0 && coins >= price) tap(width * 0.5f, height * 0.955f)
+    }
+
+    private fun mergeCats(lines: List<Text.Line>, width: Int, height: Int): Boolean {
+        // Kisi 4x4 dinormalisasi dari desain game yang menjadi target proyek ini.
+        val columns = listOf(0.288f, 0.455f, 0.622f, 0.789f)
+        val rows = listOf(0.321f, 0.462f, 0.602f, 0.738f)
+        val elements = lines.flatMap { it.elements }
+        val cats = rows.flatMap { y -> columns.mapNotNull { x ->
+            val level = elements.firstOrNull { element ->
+                val box = element.boundingBox
+                box != null && abs(box.centerX() - width * x) < width * 0.06f &&
+                    abs(box.centerY() - height * y) < height * 0.025f &&
+                    element.text.toIntOrNull() != null
+            }?.text?.toIntOrNull()
+            level?.let { Triple(it, width * x, height * (y - 0.058f)) }
+        } }
+        val pair = cats.groupBy { it.first }.filterValues { it.size >= 2 }
+            .maxByOrNull { it.key }?.value ?: run { lastUpgradeLevel = null; return false }
+        val level = pair[0].first
+        if (enabled("upgrade") && lastUpgradeLevel != level) {
+            lastUpgradeLevel = level
+            tap(pair[0].second, pair[0].third)
+            return true
+        }
+        if (!enabled("merge")) return false
+        lastUpgradeLevel = null
+        val path = Path().apply {
+            moveTo(pair[0].second, pair[0].third)
+            lineTo(pair[1].second, pair[1].third)
+        }
+        performGesture(path, 320L)
+        return true
+    }
+
+    private fun tap(x: Float, y: Float) = performGesture(Path().apply { moveTo(x, y) }, 60L)
+
+    private fun performGesture(path: Path, duration: Long) {
+        if (!running || !inTargetGame()) return
+        busyUntil = SystemClock.uptimeMillis() + duration + 300L
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, duration)).build()
+        dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) { super.onCompleted(gestureDescription) }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                safeUntil = 0L
+                super.onCancelled(gestureDescription)
+            }
+        }, null)
+    }
 }
