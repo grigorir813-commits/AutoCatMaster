@@ -66,8 +66,14 @@ class MainActivity : Activity() {
         toggle("money", "AUTO MONEY — klik titik uang pilihan")
         toggle("upgrade", "AUTO UPGRADE — ketuk pasangan untuk upgrade")
 
-        label("PENGATURAN", 18f)
-        slider("click", "Interval klik uang", 100, 3000, 500, "ms")
+        label("PENGATURAN KECEPATAN", 18f)
+        label("Atur jeda setiap fitur secara terpisah. Angka ms lebih kecil berarti lebih cepat. Disarankan mulai dari 1.000–2.000 ms agar sentuhan tidak bertumpuk.")
+        slider("click", "Kecepatan AUTO MONEY (jeda klik)", 150, 5000, 500, "ms")
+        slider("buySpeed", "Kecepatan AUTO BUY (jeda beli)", 500, 10000, 1500, "ms")
+        slider("mergeSpeed", "Kecepatan AUTO MERGE (jeda gabung)", 500, 10000, 1000, "ms")
+        slider("upgradeSpeed", "Kecepatan AUTO UPGRADE (jeda upgrade)", 500, 10000, 1200, "ms")
+        slider("okaySpeed", "Kecepatan AUTO OKE (jeda konfirmasi)", 500, 10000, 1200, "ms")
+        label("PENGATURAN PEMINDAIAN", 18f)
         slider("scan", "Interval pemindaian OCR", 500, 5000, 1000, "ms")
         slider("size", "Ukuran tombol mengambang", 40, 110, 60, "dp")
         button("PILIH ULANG TITIK AUTO MONEY") {
