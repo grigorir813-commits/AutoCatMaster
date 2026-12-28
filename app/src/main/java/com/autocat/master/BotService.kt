@@ -29,6 +29,10 @@ class BotService : AccessibilityService() {
     private var busyUntil = 0L
     private var lastUpgradeLevel: Int? = null
     private var screenshotInFlight = false
+    private var nextBuyAt = 0L
+    private var nextMergeAt = 0L
+    private var nextUpgradeAt = 0L
+    private var nextOkayAt = 0L
 
     override fun onServiceConnected() { instance = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -145,6 +149,7 @@ class BotService : AccessibilityService() {
         }
         targetPackage = activePackage
         running = true; generation++; safeUntil = 0L; busyUntil = 0L; lastUpgradeLevel = null
+        nextBuyAt = 0L; nextMergeAt = 0L; nextUpgradeAt = 0L; nextOkayAt = 0L
         button?.text = "■"
         val id = generation
         toast("AUTO AKTIF")
@@ -223,7 +228,7 @@ class BotService : AccessibilityService() {
         // Tutup hanya popup hadiah kucing yang dikenali lengkap, bukan popup lain.
         val rewardPopup = lines.any { it.text.contains("selamat", true) } &&
             lines.any { it.text.contains("mendapatkan kucing", true) }
-        if (rewardPopup) {
+        if (rewardPopup && SystemClock.uptimeMillis() >= nextOkayAt) {
             val okay = lines.firstOrNull {
                 it.text.trim().replace("0", "O").equals("OKE", true) ||
                     it.text.trim().equals("OK", true)
@@ -231,6 +236,7 @@ class BotService : AccessibilityService() {
             val box = okay?.boundingBox
             if (box != null && box.centerX().toFloat() in (width * 0.30f)..(width * 0.70f) &&
                 box.centerY().toFloat() in (height * 0.55f)..(height * 0.78f)) {
+                nextOkayAt = SystemClock.uptimeMillis() + number("okaySpeed", 1200).coerceIn(500, 10000)
                 tap(box.centerX().toFloat(), box.centerY().toFloat())
                 return
             }
@@ -242,11 +248,24 @@ class BotService : AccessibilityService() {
         }
         if (!isHome) { safeUntil = 0L; lastUpgradeLevel = null; return }
         safeUntil = SystemClock.uptimeMillis() + number("scan", 1000).coerceIn(500, 5000) + 1000L
-        if ((enabled("merge") || enabled("upgrade")) && mergeCats(lines, width, height, bitmap)) return
-        if (enabled("buy")) buyCat(lines, width, height)
+        val now = SystemClock.uptimeMillis()
+        if (enabled("merge") || enabled("upgrade")) {
+            val action = mergeCats(
+                lines, width, height, bitmap,
+                allowUpgrade = enabled("upgrade") && now >= nextUpgradeAt,
+                allowMerge = enabled("merge") && now >= nextMergeAt
+            )
+            when (action) {
+                "upgrade" -> { nextUpgradeAt = now + number("upgradeSpeed", 1200).coerceIn(500, 10000); return }
+                "merge" -> { nextMergeAt = now + number("mergeSpeed", 1000).coerceIn(500, 10000); return }
+            }
+        }
+        if (enabled("buy") && now >= nextBuyAt && buyCat(lines, width, height)) {
+            nextBuyAt = now + number("buySpeed", 1500).coerceIn(500, 10000)
+        }
     }
 
-    private fun buyCat(lines: List<Text.Line>, width: Int, height: Int) {
+    private fun buyCat(lines: List<Text.Line>, width: Int, height: Int): Boolean {
         fun inRegion(line: Text.Line, x0: Float, x1: Float, y0: Float, y1: Float): Boolean {
             val box = line.boundingBox ?: return false
             return box.centerX().toFloat() in (width * x0)..(width * x1) &&
@@ -259,20 +278,21 @@ class BotService : AccessibilityService() {
             inRegion(line, 0.28f, 0.75f, 0.86f, 0.995f) &&
                 (line.text.contains("free", true) || line.text.contains("gratis", true) ||
                     parseNumber(line.text) != null)
-        } ?: return
+        } ?: return false
 
         val isFreeRewardButton = purchaseLine.text.contains("free", true) ||
             purchaseLine.text.contains("gratis", true)
         if (!isFreeRewardButton) {
             // Koin kucing adalah angka di panel kiri atas; abaikan saldo uang Rp.
             val catCoins = lines.firstOrNull { inRegion(it, 0.02f, 0.42f, 0.075f, 0.145f) }
-                ?.let { parseNumber(it.text) } ?: return
-            val price = parseNumber(purchaseLine.text) ?: return
-            if (price <= 0.0 || catCoins < price) return
+                ?.let { parseNumber(it.text) } ?: return false
+            val price = parseNumber(purchaseLine.text) ?: return false
+            if (price <= 0.0 || catCoins < price) return false
         }
 
-        val box = purchaseLine.boundingBox ?: return
+        val box = purchaseLine.boundingBox ?: return false
         tap(box.centerX().toFloat(), box.centerY().toFloat())
+        return true
     }
 
     private fun isDeadCat(bitmap: Bitmap, centerX: Float, levelY: Float): Boolean {
@@ -300,7 +320,7 @@ class BotService : AccessibilityService() {
         return smokePixels.toFloat() / pixels.size.coerceAtLeast(1) >= 0.20f
     }
 
-    private fun mergeCats(lines: List<Text.Line>, width: Int, height: Int, bitmap: Bitmap): Boolean {
+    private fun mergeCats(lines: List<Text.Line>, width: Int, height: Int, bitmap: Bitmap, allowUpgrade: Boolean, allowMerge: Boolean): String? {
         // Kisi 4x4 dinormalisasi dari desain game yang menjadi target proyek ini.
         val columns = listOf(0.288f, 0.455f, 0.622f, 0.789f)
         val rows = listOf(0.321f, 0.462f, 0.602f, 0.738f)
@@ -315,21 +335,21 @@ class BotService : AccessibilityService() {
             level?.let { if (isDeadCat(bitmap, width * x, height * y)) null else Triple(it, width * x, height * (y - 0.058f)) }
         } }
         val pair = cats.groupBy { it.first }.filterValues { it.size >= 2 }
-            .maxByOrNull { it.key }?.value ?: run { lastUpgradeLevel = null; return false }
+            .maxByOrNull { it.key }?.value ?: run { lastUpgradeLevel = null; return null }
         val level = pair[0].first
-        if (enabled("upgrade") && lastUpgradeLevel != level) {
+        if (allowUpgrade && lastUpgradeLevel != level) {
             lastUpgradeLevel = level
             tap(pair[0].second, pair[0].third)
-            return true
+            return "upgrade"
         }
-        if (!enabled("merge")) return false
+        if (!allowMerge) return null
         lastUpgradeLevel = null
         val path = Path().apply {
             moveTo(pair[0].second, pair[0].third)
             lineTo(pair[1].second, pair[1].third)
         }
         performGesture(path, 320L)
-        return true
+        return "merge"
     }
 
     private fun tap(x: Float, y: Float) = performGesture(Path().apply { moveTo(x, y) }, 60L)
