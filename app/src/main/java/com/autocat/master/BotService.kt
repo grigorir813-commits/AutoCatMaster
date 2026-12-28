@@ -229,8 +229,8 @@ class BotService : AccessibilityService() {
                     it.text.trim().equals("OK", true)
             }
             val box = okay?.boundingBox
-            if (box != null && box.centerX() in (width * 0.30f)..(width * 0.70f) &&
-                box.centerY() in (height * 0.55f)..(height * 0.78f)) {
+            if (box != null && box.centerX().toFloat() in (width * 0.30f)..(width * 0.70f) &&
+                box.centerY().toFloat() in (height * 0.55f)..(height * 0.78f)) {
                 tap(box.centerX().toFloat(), box.centerY().toFloat())
                 return
             }
@@ -249,8 +249,8 @@ class BotService : AccessibilityService() {
     private fun buyCat(lines: List<Text.Line>, width: Int, height: Int) {
         fun inRegion(line: Text.Line, x0: Float, x1: Float, y0: Float, y1: Float): Boolean {
             val box = line.boundingBox ?: return false
-            return box.centerX() in (width * x0)..(width * x1) &&
-                box.centerY() in (height * y0)..(height * y1)
+            return box.centerX().toFloat() in (width * x0)..(width * x1) &&
+                box.centerY().toFloat() in (height * y0)..(height * y1)
         }
 
         // Tombol beli/free berada di area bawah-tengah. Gunakan bounding box OCR,
