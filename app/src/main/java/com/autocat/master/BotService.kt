@@ -163,7 +163,7 @@ class BotService : AccessibilityService() {
 
     private fun scanLoop(id: Int) {
         if (!running || id != generation) return
-        val delay = number("scan", 200).coerceIn(150, 5000).toLong()
+        val delay = number("scan", 100).coerceIn(100, 5000).toLong()
         if (!inTargetGame()) { safeUntil = 0L; handler.postDelayed({ scanLoop(id) }, delay); return }
         if (screenshotInFlight) { handler.postDelayed({ scanLoop(id) }, delay); return }
         screenshotInFlight = true
@@ -224,7 +224,7 @@ class BotService : AccessibilityService() {
             val box = close?.boundingBox
             if (box != null && box.centerX().toFloat() in (width * 0.18f)..(width * 0.82f) &&
                 box.centerY().toFloat() in (height * 0.18f)..(height * 0.90f)) {
-                nextOkayAt = SystemClock.uptimeMillis() + number("okaySpeed", 250).coerceIn(150, 10000)
+                nextOkayAt = SystemClock.uptimeMillis() + number("okaySpeed", 100).coerceIn(100, 10000)
                 tap(box.centerX().toFloat(), box.centerY().toFloat())
                 return
             }
@@ -238,11 +238,11 @@ class BotService : AccessibilityService() {
         safeUntil = SystemClock.uptimeMillis() + number("scan", 200).coerceIn(150, 5000) + 1000L
         val now = SystemClock.uptimeMillis()
         if (enabled("merge") && now >= nextMergeAt && mergeCats(lines, width, height, bitmap)) {
-            nextMergeAt = now + number("mergeSpeed", 180).coerceIn(100, 10000)
+            nextMergeAt = now + number("mergeSpeed", 100).coerceIn(100, 10000)
             return
         }
         if (enabled("buy") && now >= nextBuyAt && buyCat(lines, width, height)) {
-            nextBuyAt = now + number("buySpeed", 500).coerceIn(250, 10000)
+            nextBuyAt = now + number("buySpeed", 100).coerceIn(100, 10000)
         }
     }
 
@@ -315,7 +315,7 @@ class BotService : AccessibilityService() {
             moveTo(pair[0].second, pair[0].third)
             lineTo(pair[1].second, pair[1].third)
         }
-        performGesture(path, 240L)
+        performGesture(path, 100L)
         return true
     }
 
