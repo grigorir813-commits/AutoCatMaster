@@ -174,7 +174,7 @@ class BotService : AccessibilityService() {
 
     private fun scanLoop(id: Int) {
         if (!running || id != generation) return
-        val delay = number("scan", 400).coerceIn(300, 5000).toLong()
+        val delay = number("scan", 200).coerceIn(150, 5000).toLong()
         if (!inTargetGame()) { safeUntil = 0L; handler.postDelayed({ scanLoop(id) }, delay); return }
         if (screenshotInFlight) { handler.postDelayed({ scanLoop(id) }, delay); return }
         screenshotInFlight = true
@@ -236,7 +236,7 @@ class BotService : AccessibilityService() {
             val box = okay?.boundingBox
             if (box != null && box.centerX().toFloat() in (width * 0.30f)..(width * 0.70f) &&
                 box.centerY().toFloat() in (height * 0.55f)..(height * 0.78f)) {
-                nextOkayAt = SystemClock.uptimeMillis() + number("okaySpeed", 450).coerceIn(250, 10000)
+                nextOkayAt = SystemClock.uptimeMillis() + number("okaySpeed", 350).coerceIn(200, 10000)
                 tap(box.centerX().toFloat(), box.centerY().toFloat())
                 return
             }
@@ -247,7 +247,7 @@ class BotService : AccessibilityService() {
             it.text.contains("koleksi", true) && it.boundingBox!!.centerY() > height * 0.82
         }
         if (!isHome) { safeUntil = 0L; lastUpgradeLevel = null; return }
-        safeUntil = SystemClock.uptimeMillis() + number("scan", 400).coerceIn(300, 5000) + 1000L
+        safeUntil = SystemClock.uptimeMillis() + number("scan", 200).coerceIn(150, 5000) + 1000L
         val now = SystemClock.uptimeMillis()
         if (enabled("merge") || enabled("upgrade")) {
             val action = mergeCats(
@@ -256,12 +256,12 @@ class BotService : AccessibilityService() {
                 allowMerge = enabled("merge") && now >= nextMergeAt
             )
             when (action) {
-                "upgrade" -> { nextUpgradeAt = now + number("upgradeSpeed", 500).coerceIn(300, 10000); return }
-                "merge" -> { nextMergeAt = now + number("mergeSpeed", 450).coerceIn(250, 10000); return }
+                "upgrade" -> { nextUpgradeAt = now + number("upgradeSpeed", 250).coerceIn(150, 10000); return }
+                "merge" -> { nextMergeAt = now + number("mergeSpeed", 350).coerceIn(200, 10000); return }
             }
         }
         if (enabled("buy") && now >= nextBuyAt && buyCat(lines, width, height)) {
-            nextBuyAt = now + number("buySpeed", 600).coerceIn(300, 10000)
+            nextBuyAt = now + number("buySpeed", 500).coerceIn(250, 10000)
         }
     }
 
@@ -338,7 +338,7 @@ class BotService : AccessibilityService() {
         val pair = cats.groupBy { it.first }.filterValues { it.size >= 2 }
             .maxByOrNull { it.key }?.value ?: run { lastUpgradeLevel = null; return null }
         val level = pair[0].first
-        if (allowUpgrade && lastUpgradeLevel != level) {
+        if (allowUpgrade) {
             lastUpgradeLevel = level
             tap(pair[0].second, pair[0].third)
             return "upgrade"
@@ -353,11 +353,11 @@ class BotService : AccessibilityService() {
         return "merge"
     }
 
-    private fun tap(x: Float, y: Float) = performGesture(Path().apply { moveTo(x, y) }, 60L)
+    private fun tap(x: Float, y: Float) = performGesture(Path().apply { moveTo(x, y) }, 45L)
 
     private fun performGesture(path: Path, duration: Long) {
         if (!running || !inTargetGame()) return
-        busyUntil = SystemClock.uptimeMillis() + duration + 300L
+        busyUntil = SystemClock.uptimeMillis() + duration + 100L
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, duration)).build()
         dispatchGesture(gesture, object : GestureResultCallback() {
