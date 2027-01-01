@@ -40,7 +40,6 @@ class MainActivity : Activity() {
                         val actual = progress + min
                         value.text = "$title: $actual $unit"
                         prefs.edit().putInt(key, actual).apply()
-                        if (key == "size") BotService.instance?.resizeButton()
                     }
                     override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                     override fun onStopTrackingTouch(seekBar: SeekBar?) {}
@@ -49,7 +48,7 @@ class MainActivity : Activity() {
         }
 
         label("AUTO CAT MASTER", 26f)
-        label("Aktifkan layanan aksesibilitas, buka game, lalu gunakan tombol FASKY-style mengambang ▶.")
+        label("Tiga fitur otomatis: beli saat saldo cukup, gabung kucing level sama, dan tutup bubble notifikasi.")
         button("1. AKTIFKAN AKSESIBILITAS") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
@@ -60,38 +59,28 @@ class MainActivity : Activity() {
         }
         button("STOP AUTO") { BotService.instance?.stop("Dihentikan dari aplikasi") }
 
-        label("FITUR OTOMATIS", 18f)
-        toggle("buy", "AUTO BUY — beli jika koin mencukupi")
-        toggle("merge", "AUTO MERGE — gabungkan kucing level sama")
-        toggle("money", "AUTO MONEY — klik titik uang pilihan")
-        toggle("upgrade", "AUTO UPGRADE — ketuk pasangan untuk upgrade")
+        label("3 FITUR OTOMATIS", 18f)
+        toggle("buy", "1. AUTO BELI — hanya jika saldo cukup")
+        toggle("merge", "2. AUTO GABUNG — level sama, abaikan kucing berasap")
+        toggle("okay", "3. AUTO OKE/CLOSE — tutup bubble notifikasi")
 
-        label("PENGATURAN KECEPATAN", 18f)
-        label("Angka ms lebih kecil berarti lebih cepat. Mode Cepat memakai jeda yang lebih singkat dengan batas aman agar sentuhan tidak bertumpuk.")
+        label("KECEPATAN", 18f)
+        label("Gabung diprioritaskan sebelum beli. Angka ms lebih kecil berarti lebih cepat.")
         button("GUNAKAN PENGATURAN CEPAT") {
             prefs.edit()
-                .putInt("click", 150)
-                .putInt("buySpeed", 500)
-                .putInt("mergeSpeed", 350)
-                .putInt("upgradeSpeed", 250)
-                .putInt("okaySpeed", 350)
+                .putInt("buySpeed", 650)
+                .putInt("mergeSpeed", 180)
+                .putInt("okaySpeed", 250)
                 .putInt("scan", 200)
                 .apply()
             recreate()
         }
-        slider("click", "Kecepatan AUTO MONEY (jeda klik)", 80, 5000, 150, "ms")
-        slider("buySpeed", "Kecepatan AUTO BUY (jeda beli)", 300, 10000, 600, "ms")
-        slider("mergeSpeed", "Kecepatan AUTO MERGE (jeda gabung)", 200, 10000, 350, "ms")
-        slider("upgradeSpeed", "Kecepatan AUTO UPGRADE (jeda upgrade)", 150, 10000, 250, "ms")
-        slider("okaySpeed", "Kecepatan AUTO OKE (jeda konfirmasi)", 200, 10000, 350, "ms")
-        label("PENGATURAN PEMINDAIAN", 18f)
+        slider("mergeSpeed", "Kecepatan AUTO GABUNG", 100, 10000, 180, "ms")
+        slider("buySpeed", "Kecepatan AUTO BELI", 250, 10000, 650, "ms")
+        slider("okaySpeed", "Kecepatan AUTO OKE/CLOSE", 150, 10000, 250, "ms")
         slider("scan", "Interval pemindaian OCR", 150, 5000, 200, "ms")
         slider("size", "Ukuran tombol mengambang", 40, 110, 60, "dp")
-        button("PILIH ULANG TITIK AUTO MONEY") {
-            BotService.instance?.chooseMoneyPoint()
-                ?: Toast.makeText(this, "Aktifkan layanan dahulu", Toast.LENGTH_SHORT).show()
-        }
-        label("Cara pakai: aktifkan layanan → tampilkan tombol → buka game → tekan ▶. Tahan tombol ▶ sekitar 0,7 detik untuk memilih titik uang. Tekan ■ untuk berhenti.")
+        button("SELESAI / MUAT ULANG MENU") { recreate() }
         setContentView(ScrollView(this).apply { addView(content) })
     }
 }
