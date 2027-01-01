@@ -27,11 +27,9 @@ class BotService : AccessibilityService() {
     private var running = false
     private var safeUntil = 0L
     private var busyUntil = 0L
-    private var lastUpgradeLevel: Int? = null
     private var screenshotInFlight = false
     private var nextBuyAt = 0L
     private var nextMergeAt = 0L
-    private var nextUpgradeAt = 0L
     private var nextOkayAt = 0L
 
     override fun onServiceConnected() { instance = this }
@@ -144,16 +142,16 @@ class BotService : AccessibilityService() {
         if (activePackage.isNullOrBlank() || activePackage == packageName) {
             toast("Buka game terlebih dahulu, lalu tekan ▶"); return
         }
-        if (!enabled("buy") && !enabled("merge") && !enabled("upgrade") && !enabled("money")) {
+        if (!enabled("buy") && !enabled("merge") && !enabled("okay")) {
             toast("Aktifkan minimal satu fitur otomatis"); return
         }
         targetPackage = activePackage
-        running = true; generation++; safeUntil = 0L; busyUntil = 0L; lastUpgradeLevel = null
-        nextBuyAt = 0L; nextMergeAt = 0L; nextUpgradeAt = 0L; nextOkayAt = 0L
+        running = true; generation++; safeUntil = 0L; busyUntil = 0L
+        nextBuyAt = 0L; nextMergeAt = 0L; nextOkayAt = 0L
         button?.text = "■"
         val id = generation
         toast("AUTO AKTIF")
-        scanLoop(id); moneyLoop(id)
+        scanLoop(id)
     }
 
     fun stop(reason: String = "STOP") {
@@ -161,15 +159,6 @@ class BotService : AccessibilityService() {
         running = false; generation++; safeUntil = 0L; screenshotInFlight = false
         handler.removeCallbacksAndMessages(null)
         button?.text = "▶"; toast(reason)
-    }
-
-    private fun moneyLoop(id: Int) {
-        if (!running || id != generation) return
-        val now = SystemClock.uptimeMillis()
-        if (enabled("money") && prefs.contains("px") && inTargetGame() && now < safeUntil && now >= busyUntil) {
-            tap(prefs.getInt("px", 0).toFloat(), prefs.getInt("py", 0).toFloat())
-        }
-        handler.postDelayed({ moneyLoop(id) }, number("click", 150).coerceIn(80, 5000).toLong())
     }
 
     private fun scanLoop(id: Int) {
@@ -225,18 +214,17 @@ class BotService : AccessibilityService() {
         if (!running || !inTargetGame() || SystemClock.uptimeMillis() < busyUntil) return
         val lines = result.textBlocks.flatMap { it.lines }.filter { it.boundingBox != null }
 
-        // Tutup hanya popup hadiah kucing yang dikenali lengkap, bukan popup lain.
-        val rewardPopup = lines.any { it.text.contains("selamat", true) } &&
-            lines.any { it.text.contains("mendapatkan kucing", true) }
-        if (rewardPopup && SystemClock.uptimeMillis() >= nextOkayAt) {
-            val okay = lines.firstOrNull {
-                it.text.trim().replace("0", "O").equals("OKE", true) ||
-                    it.text.trim().equals("OK", true)
+        val popupWords = listOf("selamat", "mendapatkan", "hadiah", "berhasil", "level up", "notifikasi", "reward", "kucing baru")
+        val hasBubble = lines.any { line -> popupWords.any { line.text.contains(it, true) } }
+        if (enabled("okay") && hasBubble && SystemClock.uptimeMillis() >= nextOkayAt) {
+            val close = lines.firstOrNull { line ->
+                val t = line.text.trim().uppercase().replace("0", "O")
+                t == "OKE" || t == "OK" || t == "CLOSE" || t == "TUTUP" || t == "X"
             }
-            val box = okay?.boundingBox
-            if (box != null && box.centerX().toFloat() in (width * 0.30f)..(width * 0.70f) &&
-                box.centerY().toFloat() in (height * 0.55f)..(height * 0.78f)) {
-                nextOkayAt = SystemClock.uptimeMillis() + number("okaySpeed", 350).coerceIn(200, 10000)
+            val box = close?.boundingBox
+            if (box != null && box.centerX().toFloat() in (width * 0.18f)..(width * 0.82f) &&
+                box.centerY().toFloat() in (height * 0.18f)..(height * 0.90f)) {
+                nextOkayAt = SystemClock.uptimeMillis() + number("okaySpeed", 250).coerceIn(150, 10000)
                 tap(box.centerX().toFloat(), box.centerY().toFloat())
                 return
             }
@@ -246,19 +234,12 @@ class BotService : AccessibilityService() {
         val isHome = lines.any {
             it.text.contains("koleksi", true) && it.boundingBox!!.centerY() > height * 0.82
         }
-        if (!isHome) { safeUntil = 0L; lastUpgradeLevel = null; return }
+        if (!isHome) { safeUntil = 0L; return }
         safeUntil = SystemClock.uptimeMillis() + number("scan", 200).coerceIn(150, 5000) + 1000L
         val now = SystemClock.uptimeMillis()
-        if (enabled("merge") || enabled("upgrade")) {
-            val action = mergeCats(
-                lines, width, height, bitmap,
-                allowUpgrade = enabled("upgrade") && now >= nextUpgradeAt,
-                allowMerge = enabled("merge") && now >= nextMergeAt
-            )
-            when (action) {
-                "upgrade" -> { nextUpgradeAt = now + number("upgradeSpeed", 250).coerceIn(150, 10000); return }
-                "merge" -> { nextMergeAt = now + number("mergeSpeed", 350).coerceIn(200, 10000); return }
-            }
+        if (enabled("merge") && now >= nextMergeAt && mergeCats(lines, width, height, bitmap)) {
+            nextMergeAt = now + number("mergeSpeed", 180).coerceIn(100, 10000)
+            return
         }
         if (enabled("buy") && now >= nextBuyAt && buyCat(lines, width, height)) {
             nextBuyAt = now + number("buySpeed", 500).coerceIn(250, 10000)
@@ -272,23 +253,17 @@ class BotService : AccessibilityService() {
                 box.centerY().toFloat() in (height * y0)..(height * y1)
         }
 
-        // Saldo koin kucing berada di kiri atas. Tolak teks uang tunai (Rp),
-        // angka yang ambigu, dan tombol gratis/iklan: tidak boleh membeli tanpa saldo valid.
-        val balanceLine = lines.firstOrNull { line ->
-            inRegion(line, 0.02f, 0.40f, 0.075f, 0.145f) &&
-                !line.text.contains("rp", true) &&
-                Regex("""\d+(?:[.,]\d+)?\s*(?:k|m|b|t|aa|ab|ac|ad)?""", RegexOption.IGNORE_CASE).containsMatchIn(line.text)
-        } ?: return false
+        val numericOnly = Regex("""^\s*\d+(?:[.,]\d+)?\s*(?:k|m|b|t|aa|ab|ac|ad)?\s*$""", RegexOption.IGNORE_CASE)
+        val balanceLine = lines.filter { line ->
+            inRegion(line, 0.02f, 0.32f, 0.055f, 0.17f) &&
+                !line.text.contains("rp", true) && numericOnly.matches(line.text)
+        }.maxByOrNull { it.boundingBox?.centerY() ?: 0 } ?: return false
         val balance = parseNumber(balanceLine.text) ?: return false
-
-        val purchaseLine = lines.firstOrNull { line ->
-            inRegion(line, 0.28f, 0.75f, 0.86f, 0.995f) &&
-                !line.text.contains("free", true) && !line.text.contains("gratis", true) &&
-                !line.text.contains("ad", true) && parseNumber(line.text) != null
-        } ?: return false
+        val purchaseLine = lines.filter { line ->
+            inRegion(line, 0.28f, 0.78f, 0.84f, 0.995f) && numericOnly.matches(line.text)
+        }.minByOrNull { it.boundingBox?.centerY() ?: Int.MAX_VALUE } ?: return false
         val price = parseNumber(purchaseLine.text) ?: return false
-        if (price <= 0.0 || balance < price) return false
-
+        if (!balance.isFinite() || !price.isFinite() || price <= 0.0 || balance < price) return false
         val box = purchaseLine.boundingBox ?: return false
         tap(box.centerX().toFloat(), box.centerY().toFloat())
         return true
@@ -321,8 +296,7 @@ class BotService : AccessibilityService() {
         return smokePixels / total >= 0.13f || grayBluePixels / total >= 0.20f
     }
 
-    private fun mergeCats(lines: List<Text.Line>, width: Int, height: Int, bitmap: Bitmap, allowUpgrade: Boolean, allowMerge: Boolean): String? {
-        // Kisi 4x4 dinormalisasi dari desain game yang menjadi target proyek ini.
+    private fun mergeCats(lines: List<Text.Line>, width: Int, height: Int, bitmap: Bitmap): Boolean {
         val columns = listOf(0.288f, 0.455f, 0.622f, 0.789f)
         val rows = listOf(0.321f, 0.462f, 0.602f, 0.738f)
         val elements = lines.flatMap { it.elements }
@@ -336,21 +310,13 @@ class BotService : AccessibilityService() {
             level?.let { if (isDeadCat(bitmap, width * x, height * y)) null else Triple(it, width * x, height * (y - 0.058f)) }
         } }
         val pair = cats.groupBy { it.first }.filterValues { it.size >= 2 }
-            .maxByOrNull { it.key }?.value ?: run { lastUpgradeLevel = null; return null }
-        val level = pair[0].first
-        if (allowUpgrade) {
-            lastUpgradeLevel = level
-            tap(pair[0].second, pair[0].third)
-            return "upgrade"
-        }
-        if (!allowMerge) return null
-        lastUpgradeLevel = null
+            .maxByOrNull { it.key }?.value ?: return false
         val path = Path().apply {
             moveTo(pair[0].second, pair[0].third)
             lineTo(pair[1].second, pair[1].third)
         }
-        performGesture(path, 320L)
-        return "merge"
+        performGesture(path, 240L)
+        return true
     }
 
     private fun tap(x: Float, y: Float) = performGesture(Path().apply { moveTo(x, y) }, 45L)
